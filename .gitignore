@@ -1,0 +1,65 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+myvenv/
+env/
+ENV/
+*.egg-info/
+dist/
+build/
+
+# Environment
+.env
+.env.local
+
+# Database
+*.db
+*.sqlite
+
+# Models
+models/*.pkl
+models/*.npy
+
+# Uploads
+uploads/*
+!uploads/.gitkeep
+
+# Dataset
+dataset/raw/*
+dataset/aligned/*
+dataset/augmented/*
+!dataset/raw/.gitkeep
+!dataset/aligned/.gitkeep
+!dataset/augmented/.gitkeep
+
+# Logs
+logs/
+*.log
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# React
+frontend/build/
+frontend/.env.local
+frontend/.env.development.local
+frontend/.env.test.local
+frontend/.env.production.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
