@@ -111,7 +111,8 @@ if aug_type in ["2D Only", "2D + 3D Combined"]:
     )
     
     enable_brightness = st.sidebar.checkbox("Brightness/Contrast", value=True)
-    enable_blur = st.sidebar.checkbox("Gaussian Blur", value=True)
+    enable_blur = st.sidebar.checkbox("Gaussian Blur (slight)", value=False, 
+                                      help="⚠️ May reduce sharpness - disable for clearer images")
     enable_noise = st.sidebar.checkbox("Gaussian Noise", value=True)
     enable_gamma = st.sidebar.checkbox("Gamma Correction", value=True)
     enable_hue = st.sidebar.checkbox("Hue/Saturation", value=False)
@@ -244,7 +245,7 @@ else:
             image_data = np.frombuffer(uploaded_file.read(), np.uint8)
             image = cv2.imdecode(image_data, cv2.IMREAD_COLOR)
             image_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-            st.image(image_rgb, caption=uploaded_file.name, use_container_width=True)
+            st.image(image_rgb, caption=uploaded_file.name)
             uploaded_file.seek(0)  # Reset file pointer
     
     # Calculate expected output
@@ -402,31 +403,45 @@ if generate_button:
             brightness_factor = original_mean / (rotated_mean + 1e-6)
             rotated = np.clip(rotated * brightness_factor, 0, 255).astype(np.uint8)
         
-        # Optional: Apply slight sharpening to compensate for interpolation blur
-        # Only for larger rotations and with brightness-preserving kernel
-        if angle_magnitude > 20:  # Only for very large rotations
-            # Unsharp mask for better quality
-            gaussian = cv2.GaussianBlur(rotated, (0, 0), 1.0)
-            rotated = cv2.addWeighted(rotated, 1.5, gaussian, -0.5, 0)
+        # Apply gentle sharpening to restore edges after perspective transform
+        # This is CRITICAL to prevent blur from interpolation
+        if angle_magnitude > 5:  # Apply for any significant rotation
+            sharpen_kernel = np.array([[0, -1, 0],
+                                      [-1, 5, -1],
+                                      [0, -1, 0]], dtype=np.float32)
+            rotated = cv2.filter2D(rotated, -1, sharpen_kernel)
             rotated = np.clip(rotated, 0, 255).astype(np.uint8)
         
         return rotated
     
-    # Build 2D augmentation pipeline
+    # Build 2D augmentation pipeline (optimized for quality - NO BLUR!)
     transforms = []
     if aug_type in ["2D Only", "2D + 3D Combined"]:
         if enable_brightness:
-            transforms.append(A.RandomBrightnessContrast(brightness_limit=0.2, contrast_limit=0.2, p=0.8))
+            transforms.append(A.RandomBrightnessContrast(brightness_limit=0.15, contrast_limit=0.15, p=0.7))
         if enable_blur:
-            transforms.append(A.GaussianBlur(blur_limit=(3, 5), p=0.4))
+            # DISABLED - blur on small faces causes quality loss
+            # Only enable if user explicitly wants it
+            pass  # transforms.append(A.GaussianBlur(blur_limit=(3, 3), p=0.1))
         if enable_noise:
-            transforms.append(A.GaussNoise(var_limit=(10, 30), p=0.4))
+            # Minimal noise for realism
+            transforms.append(A.GaussNoise(var_limit=(3, 8), p=0.2))
         if enable_gamma:
-            transforms.append(A.RandomGamma(gamma_limit=(80, 120), p=0.4))
+            transforms.append(A.RandomGamma(gamma_limit=(90, 110), p=0.3))
         if enable_hue:
-            transforms.append(A.HueSaturationValue(hue_shift_limit=10, sat_shift_limit=20, val_shift_limit=10, p=0.3))
+            transforms.append(A.HueSaturationValue(hue_shift_limit=5, sat_shift_limit=10, val_shift_limit=5, p=0.2))
     
     transform_2d = A.Compose(transforms) if transforms else None
+    
+    # Sharpening kernel for post-3D rotation quality enhancement
+    sharpen_kernel = np.array([[0, -1, 0],
+                               [-1, 5, -1],
+                               [0, -1, 0]], dtype=np.float32)
+    
+    # Helper function to downscale to 112x112 for ArcFace compatibility
+    def prepare_for_training(img):
+        """Downscale from 256x256 to 112x112 using high-quality interpolation"""
+        return cv2.resize(img, (112, 112), interpolation=cv2.INTER_AREA)
     
     # Progress tracking
     st.markdown("---")
@@ -462,18 +477,22 @@ if generate_button:
                 face = faces[0]
                 if hasattr(face, 'normed') and face.normed is not None:
                     aligned_face = face.normed
+                    # Upscale to 256x256 for better augmentation quality
+                    aligned_face = cv2.resize(aligned_face, (256, 256), interpolation=cv2.INTER_CUBIC)
                 else:
                     bbox = face.bbox.astype(int)
                     aligned_face = image[bbox[1]:bbox[3], bbox[0]:bbox[2]]
-                    aligned_face = cv2.resize(aligned_face, (112, 112))
+                    # Resize to 256x256 for augmentation (not 112x112)
+                    aligned_face = cv2.resize(aligned_face, (256, 256), interpolation=cv2.INTER_CUBIC)
             else:
-                # Use original image for 2D only
-                aligned_face = cv2.resize(image, (112, 112))
+                # Use original image for 2D only - also at 256x256
+                aligned_face = cv2.resize(image, (256, 256), interpolation=cv2.INTER_CUBIC)
             
-            # Save original
+            # Save original (downscale to 112x112 for training)
             file_name = f"{base_name}_original.jpg"
             save_path = os.path.join(output_dir, file_name)
-            cv2.imwrite(save_path, aligned_face)
+            final_image = prepare_for_training(aligned_face)
+            cv2.imwrite(save_path, final_image)
             zipf.write(save_path, f"{student_name}/{file_name}")
             total_generated += 1
             
@@ -486,7 +505,8 @@ if generate_button:
                         augmented = transform_2d(image=aligned_face)['image']
                         file_name = f"{base_name}_2d_{i:03d}.jpg"
                         save_path = os.path.join(output_dir, file_name)
-                        cv2.imwrite(save_path, augmented)
+                        final_image = prepare_for_training(augmented)
+                        cv2.imwrite(save_path, final_image)
                         zipf.write(save_path, f"{student_name}/{file_name}")
                         total_generated += 1
             
@@ -504,7 +524,7 @@ if generate_button:
                         rotated = rotate_face_3d(aligned_face, yaw, pitch)
                         file_name = f"{base_name}_3d_y{yaw:+03d}_p{pitch:+03d}.jpg"
                         save_path = os.path.join(output_dir, file_name)
-                        cv2.imwrite(save_path, rotated)
+                        final_image = prepare_for_training(rotated); cv2.imwrite(save_path, final_image)
                         zipf.write(save_path, f"{student_name}/{file_name}")
                         total_generated += 1
             
@@ -522,7 +542,7 @@ if generate_button:
                         rotated = rotate_face_3d(aligned_face, yaw, pitch)
                         file_name = f"{base_name}_3d_y{yaw:+03d}_p{pitch:+03d}.jpg"
                         save_path = os.path.join(output_dir, file_name)
-                        cv2.imwrite(save_path, rotated)
+                        final_image = prepare_for_training(rotated); cv2.imwrite(save_path, final_image)
                         zipf.write(save_path, f"{student_name}/{file_name}")
                         total_generated += 1
                 
@@ -533,7 +553,7 @@ if generate_button:
                         augmented = transform_2d(image=aligned_face)['image']
                         file_name = f"{base_name}_2d_{i:03d}.jpg"
                         save_path = os.path.join(output_dir, file_name)
-                        cv2.imwrite(save_path, augmented)
+                        final_image = prepare_for_training(augmented); cv2.imwrite(save_path, final_image)
                         zipf.write(save_path, f"{student_name}/{file_name}")
                         total_generated += 1
                 
@@ -547,7 +567,7 @@ if generate_button:
                             augmented = transform_2d(image=rotated)['image']
                             file_name = f"{base_name}_3d2d_y{yaw:+03d}_p{pitch:+03d}_a{i}.jpg"
                             save_path = os.path.join(output_dir, file_name)
-                            cv2.imwrite(save_path, augmented)
+                            final_image = prepare_for_training(augmented); cv2.imwrite(save_path, final_image)
                             zipf.write(save_path, f"{student_name}/{file_name}")
                             total_generated += 1
             

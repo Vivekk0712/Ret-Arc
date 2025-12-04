@@ -1,12 +1,29 @@
+# Core Web Framework
 Flask==3.0.0
 flask-cors==4.0.0
+Werkzeug==3.0.1
+
+# Database
 mysql-connector-python==9.1.0
+
+# Computer Vision & Image Processing
 opencv-python==4.10.0.84
-numpy==1.26.4
-onnxruntime==1.19.2
-scikit-learn==1.5.2
-albumentations==1.4.0
-python-dotenv==1.0.0
 Pillow==10.4.0
-setuptools>=65.5.1
+albumentations==1.4.0
+
+# Machine Learning & AI
+numpy==1.26.4
+scikit-learn==1.7.2
+onnxruntime==1.19.2
 insightface
+
+# Data Processing (optional but useful)
+pandas==2.1.4
+tqdm==4.66.1
+
+# Utilities
+python-dotenv==1.0.0
+setuptools>=65.5.1
+
+# Streamlit (for augmentation tool)
+streamlit==1.29.0

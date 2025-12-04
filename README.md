@@ -34,50 +34,43 @@ A complete attendance management system using face recognition with RetinaFace f
 └── student_face_augment_app.py  # Dataset augmentation tool
 ```
 
-## Setup Instructions
+## 🚀 Quick Setup
 
-### 1. Database Setup
+### Prerequisites:
+- Python 3.10 or 3.11 (NOT 3.12)
+- Node.js 16+
+- MySQL 8.0+
 
-```cmd
-mysql -u root -p < backend\database.sql
-```
+### Installation:
 
-Or manually create the database:
-- Open MySQL and run the SQL commands in `backend/database.sql`
+**See `COMPLETE_INSTALLATION_GUIDE.md` for detailed step-by-step instructions.**
 
-### 2. Backend Setup
+**Quick Start:**
 
-```cmd
+```bash
+# 1. Backend
 cd backend
 python -m venv venv
-venv\Scripts\activate
+venv\Scripts\activate  # Windows
 pip install -r requirements.txt
-```
 
-Create `.env` file:
-```
-DB_HOST=localhost
-DB_USER=root
-DB_PASSWORD=your_password
-DB_NAME=attendance_db
-```
+# 2. Database
+mysql -u root -p < database.sql
 
-Start the backend:
-```cmd
-python app.py
-```
+# 3. Configure
+cp .env.example .env
+# Edit .env with your MySQL credentials
 
-Backend will run on `http://localhost:5000`
-
-### 3. Frontend Setup
-
-```cmd
-cd frontend
+# 4. Frontend
+cd ../frontend
 npm install
-npm start
+
+# 5. Start
+# Terminal 1: python backend/app.py
+# Terminal 2: npm start (in frontend/)
 ```
 
-Frontend will run on `http://localhost:3000`
+**Detailed Guide:** See `COMPLETE_INSTALLATION_GUIDE.md`
 
 ## 🎯 NEW: Face Augmentation Studio
 

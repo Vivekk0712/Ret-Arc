@@ -8,6 +8,7 @@ function StudentManagement({ apiUrl, students, onUpdate }) {
   const [name, setName] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [deleting, setDeleting] = useState(null);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -31,6 +32,26 @@ function StudentManagement({ apiUrl, students, onUpdate }) {
       onUpdate();
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to add student');
+    }
+  };
+
+  const handleDelete = async (id, studentName) => {
+    if (!window.confirm(`Are you sure you want to delete ${studentName}?\n\nThis will also delete:\n- All attendance records\n- All embeddings\n\nThis action cannot be undone!`)) {
+      return;
+    }
+
+    setDeleting(id);
+    setError('');
+    setSuccess('');
+
+    try {
+      await axios.delete(`${apiUrl}/students/${id}`);
+      setSuccess(`${studentName} deleted successfully!`);
+      onUpdate();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to delete student');
+    } finally {
+      setDeleting(null);
     }
   };
 
@@ -92,6 +113,14 @@ function StudentManagement({ apiUrl, students, onUpdate }) {
                   <h4>{student.name}</h4>
                   <p>{student.student_id}</p>
                 </div>
+                <button
+                  className="btn-delete-student"
+                  onClick={() => handleDelete(student.id, student.name)}
+                  disabled={deleting === student.id}
+                  title="Delete student"
+                >
+                  {deleting === student.id ? '...' : '🗑️'}
+                </button>
               </div>
             ))}
           </div>

@@ -41,18 +41,31 @@ class FaceRecognitionTrainer:
                 if img is None:
                     continue
                 
-                # Try to detect face in the image
-                faces = self.app.get(img)
+                # Check if image is already aligned (112x112 or similar small size)
+                h, w = img.shape[:2]
+                is_aligned = (h <= 160 and w <= 160)  # Likely pre-aligned crop
                 
-                if len(faces) > 0:
-                    # Face detected - use its embedding
-                    embedding = faces[0].embedding
-                    embeddings.append(embedding)
-                    labels.append(student_name)
+                if is_aligned:
+                    # Pre-aligned face crop - extract embedding directly
+                    # Resize to 112x112 if needed
+                    if h != 112 or w != 112:
+                        img = cv2.resize(img, (112, 112))
+                    
+                    # Get embedding directly without face detection
+                    faces = self.app.get(img)
+                    if len(faces) > 0:
+                        embedding = faces[0].embedding
+                        embeddings.append(embedding)
+                        labels.append(student_name)
                 else:
-                    # No face detected - might be a pre-cropped aligned face
-                    # Skip with warning
-                    print(f"  ⚠️  No face detected in {img_file}, skipping...")
+                    # Large image - needs face detection
+                    faces = self.app.get(img)
+                    
+                    if len(faces) > 0:
+                        # Face detected - use its embedding
+                        embedding = faces[0].embedding
+                        embeddings.append(embedding)
+                        labels.append(student_name)
         
         return np.array(embeddings), np.array(labels)
     

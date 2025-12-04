@@ -51,3 +51,20 @@ CREATE TABLE IF NOT EXISTS jobs (
     INDEX idx_job_id (job_id),
     INDEX idx_status (status)
 );
+
+-- Live attendance table (for real-time camera tracking)
+CREATE TABLE IF NOT EXISTS attendance_live (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    student_id VARCHAR(50),
+    student_name VARCHAR(100) NOT NULL,
+    class_name VARCHAR(100),
+    status ENUM('present', 'absent') DEFAULT 'present',
+    confidence FLOAT,
+    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    source VARCHAR(50) DEFAULT 'LIVE',
+    session_id VARCHAR(100),
+    INDEX idx_timestamp (timestamp),
+    INDEX idx_session (session_id),
+    INDEX idx_student (student_name),
+    FOREIGN KEY (student_id) REFERENCES students(student_id) ON DELETE SET NULL
+);

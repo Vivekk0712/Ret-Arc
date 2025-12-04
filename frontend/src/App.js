@@ -4,15 +4,21 @@ import './App.css';
 import UploadSection from './components/UploadSection';
 import AttendanceView from './components/AttendanceView';
 import StudentManagement from './components/StudentManagement';
+import LiveAttendance from './components/LiveAttendance';
 
 const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api';
 
 function App() {
   const [activeTab, setActiveTab] = useState('upload');
   const [students, setStudents] = useState([]);
+  const [theme, setTheme] = useState('dark');
 
   useEffect(() => {
     fetchStudents();
+    // Load theme from localStorage
+    const savedTheme = localStorage.getItem('theme') || 'dark';
+    setTheme(savedTheme);
+    document.body.className = savedTheme === 'light' ? 'light-mode' : '';
   }, []);
 
   const fetchStudents = async () => {
@@ -24,10 +30,22 @@ function App() {
     }
   };
 
+  const toggleTheme = () => {
+    const newTheme = theme === 'dark' ? 'light' : 'dark';
+    setTheme(newTheme);
+    document.body.className = newTheme === 'light' ? 'light-mode' : '';
+    localStorage.setItem('theme', newTheme);
+  };
+
   return (
     <div className="App">
       <header className="header">
         <h1>🎓 Face Recognition Attendance System</h1>
+        <button className="theme-toggle" onClick={toggleTheme} title="Toggle theme">
+          <span className="theme-toggle-icon">
+            {theme === 'dark' ? '☀️' : '🌙'}
+          </span>
+        </button>
       </header>
 
       <nav className="tabs">
@@ -36,6 +54,12 @@ function App() {
           onClick={() => setActiveTab('upload')}
         >
           Upload Images
+        </button>
+        <button 
+          className={activeTab === 'live' ? 'active' : ''} 
+          onClick={() => setActiveTab('live')}
+        >
+          🔴 Live Attendance
         </button>
         <button 
           className={activeTab === 'attendance' ? 'active' : ''} 
@@ -53,6 +77,7 @@ function App() {
 
       <main className="content">
         {activeTab === 'upload' && <UploadSection apiUrl={API_URL} />}
+        {activeTab === 'live' && <LiveAttendance apiUrl={API_URL} />}
         {activeTab === 'attendance' && <AttendanceView apiUrl={API_URL} />}
         {activeTab === 'students' && (
           <StudentManagement 

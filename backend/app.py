@@ -89,6 +89,32 @@ def add_student():
         cursor.close()
         conn.close()
 
+@app.route('/api/students/<int:student_id>', methods=['DELETE'])
+def delete_student(student_id):
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({'error': 'Database connection failed'}), 500
+    
+    cursor = conn.cursor()
+    try:
+        # Check if student exists
+        cursor.execute('SELECT student_id, name FROM students WHERE id = %s', (student_id,))
+        student = cursor.fetchone()
+        
+        if not student:
+            return jsonify({'error': 'Student not found'}), 404
+        
+        # Delete student (cascade will delete related records)
+        cursor.execute('DELETE FROM students WHERE id = %s', (student_id,))
+        conn.commit()
+        
+        return jsonify({'message': 'Student deleted successfully'})
+    except Error as e:
+        return jsonify({'error': str(e)}), 400
+    finally:
+        cursor.close()
+        conn.close()
+
 @app.route('/api/upload', methods=['POST'])
 def upload_images():
     if 'files' not in request.files:
@@ -336,6 +362,152 @@ def test_detection():
         print(f"Error in test detection: {str(e)}")
         import traceback
         traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/attendance/live', methods=['GET'])
+def get_live_attendance():
+    """Get live attendance records"""
+    session_id = request.args.get('session_id')
+    limit = request.args.get('limit', 100)
+    
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({'error': 'Database connection failed'}), 500
+    
+    cursor = conn.cursor(dictionary=True)
+    
+    if session_id:
+        query = '''SELECT * FROM attendance_live 
+                   WHERE session_id = %s 
+                   ORDER BY timestamp DESC LIMIT %s'''
+        cursor.execute(query, (session_id, limit))
+    else:
+        query = '''SELECT * FROM attendance_live 
+                   ORDER BY timestamp DESC LIMIT %s'''
+        cursor.execute(query, (limit,))
+    
+    records = cursor.fetchall()
+    
+    # Convert timestamps to ISO format for consistent parsing
+    for record in records:
+        if record.get('timestamp'):
+            record['timestamp'] = record['timestamp'].isoformat()
+    
+    cursor.close()
+    conn.close()
+    
+    return jsonify(records)
+
+@app.route('/api/attendance/live/sessions', methods=['GET'])
+def get_live_sessions():
+    """Get list of live attendance sessions"""
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({'error': 'Database connection failed'}), 500
+    
+    cursor = conn.cursor(dictionary=True)
+    cursor.execute('''
+        SELECT DISTINCT session_id, class_name, 
+               MIN(timestamp) as start_time,
+               MAX(timestamp) as end_time,
+               COUNT(*) as record_count
+        FROM attendance_live
+        GROUP BY session_id, class_name
+        ORDER BY start_time DESC
+    ''')
+    sessions = cursor.fetchall()
+    
+    # Convert timestamps to ISO format for consistent parsing
+    for session in sessions:
+        if session.get('start_time'):
+            session['start_time'] = session['start_time'].isoformat()
+        if session.get('end_time'):
+            session['end_time'] = session['end_time'].isoformat()
+    
+    cursor.close()
+    conn.close()
+    
+    return jsonify(sessions)
+
+@app.route('/api/attendance/live/current', methods=['GET'])
+def get_current_live_attendance():
+    """Get current live attendance (last 2 minutes for truly live updates)"""
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({'error': 'Database connection failed'}), 500
+    
+    cursor = conn.cursor(dictionary=True)
+    cursor.execute('''
+        SELECT student_name, 
+               status, 
+               MAX(confidence) as confidence, 
+               MAX(timestamp) as timestamp, 
+               session_id
+        FROM attendance_live
+        WHERE timestamp >= DATE_SUB(NOW(), INTERVAL 2 MINUTE)
+        AND status = 'present'
+        GROUP BY student_name, session_id
+        ORDER BY timestamp DESC
+    ''')
+    records = cursor.fetchall()
+    
+    # Convert timestamps to ISO format for consistent parsing
+    for record in records:
+        if record['timestamp']:
+            record['timestamp'] = record['timestamp'].isoformat()
+    
+    cursor.close()
+    conn.close()
+    
+    return jsonify(records)
+
+@app.route('/api/attendance/live/<int:record_id>', methods=['DELETE'])
+def delete_live_attendance(record_id):
+    """Delete a specific live attendance record"""
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({'error': 'Database connection failed'}), 500
+    
+    try:
+        cursor = conn.cursor()
+        cursor.execute('DELETE FROM attendance_live WHERE id = %s', (record_id,))
+        conn.commit()
+        
+        if cursor.rowcount == 0:
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Record not found'}), 404
+        
+        cursor.close()
+        conn.close()
+        return jsonify({'message': 'Record deleted successfully'}), 200
+    except Exception as e:
+        conn.rollback()
+        conn.close()
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/attendance/live/session/<session_id>', methods=['DELETE'])
+def delete_live_session(session_id):
+    """Delete all records from a specific session"""
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({'error': 'Database connection failed'}), 500
+    
+    try:
+        cursor = conn.cursor()
+        cursor.execute('DELETE FROM attendance_live WHERE session_id = %s', (session_id,))
+        deleted_count = cursor.rowcount
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'message': f'Deleted {deleted_count} records from session',
+            'deleted_count': deleted_count
+        }), 200
+    except Exception as e:
+        conn.rollback()
+        conn.close()
         return jsonify({'error': str(e)}), 500
 
 if __name__ == '__main__':
