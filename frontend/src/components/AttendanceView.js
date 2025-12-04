@@ -50,9 +50,44 @@ function AttendanceView({ apiUrl }) {
     }
   };
 
+  const handleDeleteAll = async () => {
+    if (records.length === 0) {
+      alert('No attendance records to delete');
+      return;
+    }
+
+    if (!window.confirm(`⚠️ DELETE ALL ATTENDANCE RECORDS?\n\nThis will permanently delete all ${records.length} attendance records.\n\nTHIS CANNOT BE UNDONE!\n\nClick OK to confirm.`)) {
+      return;
+    }
+
+    setDeleting('all');
+    try {
+      const response = await axios.delete(`${apiUrl}/attendance/delete-all`);
+      alert(response.data.message);
+      setRecords([]);
+      fetchAttendance();
+    } catch (error) {
+      console.error('Error deleting all attendance:', error);
+      alert('Failed to delete all attendance records');
+    } finally {
+      setDeleting(null);
+    }
+  };
+
   return (
     <div className="card">
-      <h2>📊 Attendance Records</h2>
+      <div className="header-row">
+        <h2>📊 Attendance Records</h2>
+        {records.length > 0 && (
+          <button
+            className="btn btn-danger"
+            onClick={handleDeleteAll}
+            disabled={deleting === 'all'}
+          >
+            {deleting === 'all' ? 'Deleting...' : '🗑️ Delete All'}
+          </button>
+        )}
+      </div>
 
       <div className="filters">
         <div className="form-group">

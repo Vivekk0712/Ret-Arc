@@ -9,8 +9,8 @@ class AttendanceInference:
                  label_encoder_path='models/label_encoder.pkl',
                  embeddings_path='models/embeddings.npy',
                  labels_path='models/labels.npy',
-                 confidence_threshold=0.5,
-                 distance_threshold=0.5):
+                 confidence_threshold=0.75,  # Increased from 0.5 to 0.75 (75%)
+                 distance_threshold=0.6):     # Cosine similarity threshold
         self.confidence_threshold = confidence_threshold
         self.distance_threshold = distance_threshold
         
@@ -58,16 +58,48 @@ class AttendanceInference:
                 proba = self.classifier.predict_proba(embedding_reshaped)[0]
                 max_proba = np.max(proba)
                 pred_idx = np.argmax(proba)
+                predicted_label = self.label_encoder.inverse_transform([pred_idx])[0]
                 
-                if max_proba >= self.confidence_threshold:
-                    label = self.label_encoder.inverse_transform([pred_idx])[0]
-                else:
+                # MULTI-LAYER VERIFICATION
+                # Layer 1: SVM confidence check (75% minimum)
+                if max_proba < self.confidence_threshold:
                     label = "Unknown"
+                    confidence = float(max_proba)
+                else:
+                    # Layer 2: Embedding distance verification (prevent false positives)
+                    if self.reference_embeddings is not None and self.reference_labels is not None:
+                        # Find all embeddings for the predicted student
+                        student_mask = self.reference_labels == predicted_label
+                        student_embeddings = self.reference_embeddings[student_mask]
+                        
+                        if len(student_embeddings) > 0:
+                            # Calculate cosine similarity with student's training embeddings
+                            similarities = np.dot(student_embeddings, embedding) / (
+                                np.linalg.norm(student_embeddings, axis=1) * np.linalg.norm(embedding)
+                            )
+                            max_similarity = np.max(similarities)
+                            
+                            # Require BOTH high SVM confidence AND high embedding similarity
+                            if max_similarity >= self.distance_threshold:
+                                label = predicted_label
+                                confidence = float(max_proba)
+                            else:
+                                # SVM says yes, but embedding distance says no → REJECT
+                                label = "Unknown"
+                                confidence = float(max_proba)
+                        else:
+                            # No reference embeddings, trust SVM only
+                            label = predicted_label
+                            confidence = float(max_proba)
+                    else:
+                        # No embedding verification available, trust SVM only
+                        label = predicted_label
+                        confidence = float(max_proba)
                 
                 results.append({
                     'bbox': face.bbox.tolist(),
                     'label': label,
-                    'confidence': float(max_proba)
+                    'confidence': confidence
                 })
             
             # Fallback to distance-based matching (single-student mode)

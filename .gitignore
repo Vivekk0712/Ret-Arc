@@ -20,11 +20,13 @@ build/
 *.db
 *.sqlite
 
-# Models
+# Models (backend)
+backend/models/
 models/*.pkl
 models/*.npy
 
-# Uploads
+# Uploads (backend)
+backend/uploads/
 uploads/*
 !uploads/.gitkeep
 

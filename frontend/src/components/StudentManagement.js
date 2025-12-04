@@ -55,16 +55,58 @@ function StudentManagement({ apiUrl, students, onUpdate }) {
     }
   };
 
+  const handleDeleteAll = async () => {
+    if (students.length === 0) {
+      setError('No students to delete');
+      return;
+    }
+
+    if (!window.confirm(`⚠️ DELETE ALL STUDENTS?\n\nThis will permanently delete:\n- All ${students.length} students\n- All attendance records\n- All embeddings\n- All training data\n\nTHIS CANNOT BE UNDONE!\n\nType "DELETE ALL" to confirm.`)) {
+      return;
+    }
+
+    const confirmation = window.prompt('Type "DELETE ALL" to confirm:');
+    if (confirmation !== 'DELETE ALL') {
+      setError('Deletion cancelled - confirmation text did not match');
+      return;
+    }
+
+    setDeleting('all');
+    setError('');
+    setSuccess('');
+
+    try {
+      const response = await axios.delete(`${apiUrl}/students/delete-all`);
+      setSuccess(response.data.message);
+      onUpdate();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to delete all students');
+    } finally {
+      setDeleting(null);
+    }
+  };
+
   return (
     <div className="card">
       <div className="header-row">
         <h2>👥 Student Management</h2>
-        <button
-          className="btn btn-primary"
-          onClick={() => setShowForm(!showForm)}
-        >
-          {showForm ? 'Cancel' : '+ Add Student'}
-        </button>
+        <div style={{ display: 'flex', gap: '10px' }}>
+          {students.length > 0 && (
+            <button
+              className="btn btn-danger"
+              onClick={handleDeleteAll}
+              disabled={deleting === 'all'}
+            >
+              {deleting === 'all' ? 'Deleting...' : '🗑️ Delete All'}
+            </button>
+          )}
+          <button
+            className="btn btn-primary"
+            onClick={() => setShowForm(!showForm)}
+          >
+            {showForm ? 'Cancel' : '+ Add Student'}
+          </button>
+        </div>
       </div>
 
       {showForm && (

@@ -8,6 +8,10 @@ import uuid
 import cv2
 import numpy as np
 from werkzeug.utils import secure_filename
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
 
 app = Flask(__name__)
 CORS(app)
@@ -115,6 +119,33 @@ def delete_student(student_id):
         cursor.close()
         conn.close()
 
+@app.route('/api/students/delete-all', methods=['DELETE'])
+def delete_all_students():
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({'error': 'Database connection failed'}), 500
+    
+    cursor = conn.cursor()
+    try:
+        # Get count before deletion
+        cursor.execute('SELECT COUNT(*) FROM students')
+        count = cursor.fetchone()[0]
+        
+        # Delete all students (cascade will delete related records)
+        cursor.execute('DELETE FROM students')
+        conn.commit()
+        
+        return jsonify({
+            'message': f'All {count} students deleted successfully',
+            'deleted_count': count
+        })
+    except Error as e:
+        conn.rollback()
+        return jsonify({'error': str(e)}), 400
+    finally:
+        cursor.close()
+        conn.close()
+
 @app.route('/api/upload', methods=['POST'])
 def upload_images():
     if 'files' not in request.files:
@@ -187,6 +218,33 @@ def delete_attendance(attendance_id):
         
         return jsonify({'message': 'Attendance record deleted successfully'})
     except Error as e:
+        return jsonify({'error': str(e)}), 400
+    finally:
+        cursor.close()
+        conn.close()
+
+@app.route('/api/attendance/delete-all', methods=['DELETE'])
+def delete_all_attendance():
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({'error': 'Database connection failed'}), 500
+    
+    cursor = conn.cursor()
+    try:
+        # Get count before deletion
+        cursor.execute('SELECT COUNT(*) FROM attendance')
+        count = cursor.fetchone()[0]
+        
+        # Delete all attendance records
+        cursor.execute('DELETE FROM attendance')
+        conn.commit()
+        
+        return jsonify({
+            'message': f'All {count} attendance records deleted successfully',
+            'deleted_count': count
+        })
+    except Error as e:
+        conn.rollback()
         return jsonify({'error': str(e)}), 400
     finally:
         cursor.close()
@@ -511,4 +569,5 @@ def delete_live_session(session_id):
         return jsonify({'error': str(e)}), 500
 
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    # Disable reloader to prevent interruptions during processing
+    app.run(debug=True, host='0.0.0.0', port=5000, use_reloader=False)

@@ -53,7 +53,7 @@ class LiveAttendanceSystem:
                 label_encoder_path='models/label_encoder.pkl',
                 embeddings_path='models/embeddings.npy',
                 labels_path='models/labels.npy',
-                confidence_threshold=0.65  # 75% minimum for attendance (prevents false positives)
+                confidence_threshold=0.75  # 75% minimum for attendance (prevents false positives)
             )
             
             # AUTO-DETECT: GPU vs CPU optimization
