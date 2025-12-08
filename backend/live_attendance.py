@@ -185,22 +185,27 @@ class LiveAttendanceSystem:
             cursor.close()
     
     def process_frame(self, frame):
-        """Process a single frame for face detection and recognition (OPTIMIZED)"""
+        """
+        FIXED: Separates AI processing (low res) from Display (high res)
+        """
         if not self.inference:
             return frame, []
         
-        # OPTIMIZATION 1: Balanced resolution for quality and speed
-        height, width = frame.shape[:2]
-        # Downscale to 640px for better text quality (was 480px)
-        if width > 640:
-            scale = 640 / width
-            frame_resized = cv2.resize(frame, (640, int(height * scale)), interpolation=cv2.INTER_LINEAR)
-        else:
-            frame_resized = frame
+        # 1. Keep original dimensions
+        orig_h, orig_w = frame.shape[:2]
         
-        # Detect faces
+        # 2. Create a small copy ONLY for the AI to look at
+        target_width = 640
+        if orig_w > target_width:
+            scale = target_width / orig_w
+            frame_for_ai = cv2.resize(frame, (target_width, int(orig_h * scale)), interpolation=cv2.INTER_LINEAR)
+        else:
+            scale = 1.0
+            frame_for_ai = frame
+        
+        # Detect faces on the SMALL image
         try:
-            faces = self.inference.app.get(frame_resized)
+            faces = self.inference.app.get(frame_for_ai)
         except Exception as e:
             print(f"⚠️ Detection error: {e}")
             return frame, []
@@ -208,8 +213,8 @@ class LiveAttendanceSystem:
         detections = []
         current_time = datetime.now()
         
-        # OPTIMIZATION 2: Process only first 2 faces for CPU efficiency
-        for face in faces[:2]:
+        # OPTIMIZATION: Process faces
+        for face in faces[:2]: # Limit to 2 faces for speed
             # Get embedding
             embedding = face.embedding.reshape(1, -1)
             
@@ -219,299 +224,246 @@ class LiveAttendanceSystem:
                 max_proba = np.max(proba)
                 pred_idx = np.argmax(proba)
                 
-                # Determine label and status
+                # Logic for Known/Unknown (same as before)
                 if max_proba >= self.inference.confidence_threshold:
-                    # HIGH CONFIDENCE - Known student
                     label = self.inference.label_encoder.inverse_transform([pred_idx])[0]
                     is_known = True
-                    
-                    # Update currently visible (always update, no cooldown for display)
                     self.currently_visible[label] = (float(max_proba), current_time)
                     
-                    # Check cooldown for database accumulation only
                     if label not in self.last_seen or \
                        (current_time - self.last_seen[label]).total_seconds() >= self.cooldown_period:
-                        # Add to present students for database
                         self.present_students.add(label)
                         self.last_seen[label] = current_time
-                        
-                        # Store confidence for database
                         if label not in self.student_confidence or max_proba > self.student_confidence[label]:
                             self.student_confidence[label] = float(max_proba)
-                    
-                    detections.append({
-                        'bbox': face.bbox,
-                        'label': label,
-                        'confidence': max_proba,
-                        'landmarks': face.kps if hasattr(face, 'kps') else None,
-                        'is_known': True
-                    })
-                    
                 elif max_proba >= 0.50:
-                    # MEDIUM CONFIDENCE (50-75%) - Unknown person (possible false match)
                     predicted_name = self.inference.label_encoder.inverse_transform([pred_idx])[0]
                     label = f"Unknown ({predicted_name}?)"
-                    
-                    # Don't add to attendance, just show on screen
-                    detections.append({
-                        'bbox': face.bbox,
-                        'label': label,
-                        'confidence': max_proba,
-                        'landmarks': face.kps if hasattr(face, 'kps') else None,
-                        'is_known': False
-                    })
-                    
+                    is_known = False
                 else:
-                    # LOW CONFIDENCE (<50%) - Definitely unknown
                     label = "Unknown"
-                    
-                    # Don't add to attendance, just show on screen
-                    detections.append({
-                        'bbox': face.bbox,
-                        'label': label,
-                        'confidence': max_proba,
-                        'landmarks': face.kps if hasattr(face, 'kps') else None,
-                        'is_known': False
-                    })
+                    is_known = False
+
+                # --- CRITICAL FIX: SCALE BOXES BACK UP ---
+                # The AI found the face on the small image. We must multiply coordinates
+                # by (1 / scale) to make them fit the original big image.
+                real_bbox = face.bbox / scale
+                
+                real_landmarks = None
+                if hasattr(face, 'kps') and face.kps is not None:
+                    real_landmarks = face.kps / scale
+
+                detections.append({
+                    'bbox': real_bbox,  # Use the SCALED UP bbox
+                    'label': label,
+                    'confidence': max_proba,
+                    'landmarks': real_landmarks, # Use SCALED UP landmarks
+                    'is_known': is_known
+                })
         
-        return frame_resized, detections
+        # Return the ORIGINAL high-quality frame, not the resized one
+        return frame, detections
     
     def draw_detections(self, frame, detections, frame_count=0):
-        """Draw bounding boxes, labels, and face landmarks on frame"""
+        """Draws bounding boxes and labels, auto-scaling for High-Res screens"""
+        height, width = frame.shape[:2]
+        
+        # SMART SCALING: Calculate size multiplier based on screen width
+        # 640px is our baseline. If screen is 1920px, scale is 3.0x
+        scale = max(1.0, width / 640.0)
+        
+        # Apply scale to drawing parameters
+        thickness = max(1, int(2 * scale))
+        corner_len = int(15 * scale)
+        font_scale = 0.5 * scale
+        font_thick = max(1, int(1 * scale))
+        
         for det in detections:
             bbox = det['bbox'].astype(int)
             label = det['label']
             confidence = det['confidence']
             is_known = det.get('is_known', True)
             
-            # Color coding: Green for known, Red for unknown
-            if is_known:
-                color = (0, 255, 0)  # Green for recognized students
-            else:
-                color = (0, 0, 255)  # Red for unknown faces
-            thickness = 1  # Thin line
+            # Color: Green (Known) vs Red (Unknown)
+            color = (0, 255, 0) if is_known else (0, 0, 255)
             
-            # Simple clean bounding box (thin)
+            # 1. Draw Box (Scalable)
             cv2.rectangle(frame, (bbox[0], bbox[1]), (bbox[2], bbox[3]), color, thickness)
             
-            # Simple corner markers (small and clean)
-            corner_length = 15
-            # Top-left
-            cv2.line(frame, (bbox[0], bbox[1]), (bbox[0] + corner_length, bbox[1]), color, thickness)
-            cv2.line(frame, (bbox[0], bbox[1]), (bbox[0], bbox[1] + corner_length), color, thickness)
-            # Top-right
-            cv2.line(frame, (bbox[2], bbox[1]), (bbox[2] - corner_length, bbox[1]), color, thickness)
-            cv2.line(frame, (bbox[2], bbox[1]), (bbox[2], bbox[1] + corner_length), color, thickness)
-            # Bottom-left
-            cv2.line(frame, (bbox[0], bbox[3]), (bbox[0] + corner_length, bbox[3]), color, thickness)
-            cv2.line(frame, (bbox[0], bbox[3]), (bbox[0], bbox[3] - corner_length), color, thickness)
-            # Bottom-right
-            cv2.line(frame, (bbox[2], bbox[3]), (bbox[2] - corner_length, bbox[3]), color, thickness)
-            cv2.line(frame, (bbox[2], bbox[3]), (bbox[2], bbox[3] - corner_length), color, thickness)
+            # 2. Draw Fancy Corners
+            # Top-Left
+            cv2.line(frame, (bbox[0], bbox[1]), (bbox[0] + corner_len, bbox[1]), color, thickness)
+            cv2.line(frame, (bbox[0], bbox[1]), (bbox[0], bbox[1] + corner_len), color, thickness)
+            # Top-Right
+            cv2.line(frame, (bbox[2], bbox[1]), (bbox[2] - corner_len, bbox[1]), color, thickness)
+            cv2.line(frame, (bbox[2], bbox[1]), (bbox[2], bbox[1] + corner_len), color, thickness)
+            # Bottom-Left
+            cv2.line(frame, (bbox[0], bbox[3]), (bbox[0] + corner_len, bbox[3]), color, thickness)
+            cv2.line(frame, (bbox[0], bbox[3]), (bbox[0], bbox[3] - corner_len), color, thickness)
+            # Bottom-Right
+            cv2.line(frame, (bbox[2], bbox[3]), (bbox[2] - corner_len, bbox[3]), color, thickness)
+            cv2.line(frame, (bbox[2], bbox[3]), (bbox[2], bbox[3] - corner_len), color, thickness)
             
-            # Simple facial landmarks (just dots, no mesh)
-            if 'landmarks' in det and det['landmarks'] is not None:
-                landmarks = det['landmarks'].astype(int)
-                # Draw simple landmark points
-                for point in landmarks:
-                    cv2.circle(frame, tuple(point), 2, (255, 0, 255), -1)
-            
-            # Draw label background
+            # 3. Draw Text Label
             text = f"{label} ({confidence:.0%})"
             if not is_known:
-                text = f"{label} - NOT ENROLLED"
+                text = f"{label}"
             
-            (text_width, text_height), baseline = cv2.getTextSize(
-                text, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1
-            )
+            (text_w, text_h), baseline = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, font_thick)
             
-            # Background rectangle for text
+            # Text Background
             cv2.rectangle(
                 frame,
-                (bbox[0], bbox[1] - text_height - 10),
-                (bbox[0] + text_width + 10, bbox[1]),
+                (bbox[0], bbox[1] - text_h - int(10*scale)),
+                (bbox[0] + text_w + int(10*scale), bbox[1]),
                 color,
                 -1
             )
             
-            # Draw text (white for visibility, thin)
+            # Text Itself
             cv2.putText(
                 frame, text,
-                (bbox[0] + 5, bbox[1] - 5),
+                (bbox[0] + int(5*scale), bbox[1] - int(5*scale)),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.5,
+                font_scale,
                 (255, 255, 255),
-                1
+                font_thick
             )
         
         return frame
     
     def run(self):
-        """Main loop for live attendance system - AUTO-OPTIMIZED"""
-        # Initialize camera
+        """
+        Final Stable Version: High-Res Camera + Smooth Video + Auto-Sizing Text
+        """
+        import threading
+        import time
+
+        # 1. Setup Camera (High Quality)
         print(f"🎥 Opening camera: {self.camera_source}")
-        cap = cv2.VideoCapture(self.camera_source)
+        cap = cv2.VideoCapture(self.camera_source, cv2.CAP_DSHOW) 
+        
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
+        cap.set(cv2.CAP_PROP_FPS, 30)
         
         if not cap.isOpened():
-            print("❌ Failed to open camera!")
-            return
+            cap = cv2.VideoCapture(self.camera_source)
+
+        # 2. Setup Threading
+        self.latest_frame = None
+        self.latest_detections = []
+        self.thread_running = True
+        self.lock = threading.Lock()
+
+        # 3. AI Worker (Runs in background)
+        def ai_worker():
+            while self.thread_running:
+                if self.latest_frame is not None:
+                    with self.lock:
+                        frame_for_ai = self.latest_frame.copy()
+                    
+                    # Run detection (ignoring return frame, keeping detections)
+                    _, detections = self.process_frame(frame_for_ai)
+                    self.latest_detections = detections
+                else:
+                    time.sleep(0.1)
+
+        if self.inference:
+            ai_thread = threading.Thread(target=ai_worker, daemon=True)
+            ai_thread.start()
         
-        # PERFORMANCE BOOST: Configure camera for optimal streaming
-        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # Minimize buffer lag
-        cap.set(cv2.CAP_PROP_FPS, 30)  # Request 30 FPS
-        
-        # Set window to fullscreen
+        # 4. Main Display Loop
+        print("✅ Camera active. UI Auto-Scaling Enabled.")
         cv2.namedWindow("Live Attendance System", cv2.WINDOW_NORMAL)
-        cv2.setWindowProperty("Live Attendance System", cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
         
-        print("✅ Camera opened successfully")
-        print(f"📝 Class: {self.class_name}")
-        print(f"🕒 Saving attendance every {self.save_interval} seconds")
-        print("Press 'q' to quit, 'f' to toggle fullscreen")
-        print("-" * 50)
-        
-        next_save_time = datetime.now() + timedelta(seconds=self.save_interval)
-        frame_count = 0
-        last_detections = []  # Cache last detections for display
-        last_processed_frame = None  # Cache processed frame
-        last_detection_time = datetime.now()
-        detection_timeout = 2.0  # Clear detections after 2 seconds of no faces
-        
-        # FPS tracking
-        import time
-        fps_start_time = time.time()
-        fps_frame_count = 0
-        current_fps = 0
-        
+        fps_start = time.time()
+        frames = 0
+        fps = 0
+        next_save = datetime.now() + timedelta(seconds=self.save_interval)
+
         try:
             while True:
+                # A. Read Frame
                 ret, frame = cap.read()
                 if not ret:
-                    print("⚠️ Failed to read frame")
+                    print("⚠️ Lost camera feed")
                     break
+                frame = cv2.flip(frame, 1)
+                # Share with AI
+                with self.lock:
+                    self.latest_frame = frame
                 
-                frame_count += 1
-                fps_frame_count += 1
-                current_time = datetime.now()
-                
-                # Calculate FPS every second
-                if time.time() - fps_start_time >= 1.0:
-                    current_fps = fps_frame_count
-                    fps_frame_count = 0
-                    fps_start_time = time.time()
-                
-                # ADAPTIVE PROCESSING: Use hardware-specific interval
-                if frame_count % self.process_interval == 0:
-                    # Process frame for face detection
-                    frame_processed, detections = self.process_frame(frame)
-                    
-                    # Cache results
-                    last_detections = detections
-                    last_processed_frame = frame_processed.copy()
-                    if len(detections) > 0:
-                        last_detection_time = current_time
-                    
-                    # Draw detections on processed frame
-                    display_frame = self.draw_detections(last_processed_frame, last_detections, frame_count)
-                else:
-                    # SMOOTH DISPLAY: Use cached processed frame
-                    if last_processed_frame is not None:
-                        display_frame = last_processed_frame.copy()
-                    else:
-                        # Quick resize for first few frames
-                        height, width = frame.shape[:2]
-                        if width > 640:
-                            scale = 640 / width
-                            display_frame = cv2.resize(frame, (640, int(height * scale)), 
-                                                      interpolation=cv2.INTER_NEAREST)
-                        else:
-                            display_frame = frame
-                    
-                    # Check if detections are stale
-                    time_since_detection = (current_time - last_detection_time).total_seconds()
-                    if time_since_detection > detection_timeout:
-                        last_detections = []  # Clear stale detections
-                    
-                    # Draw cached detections
-                    display_frame = self.draw_detections(display_frame, last_detections, frame_count)
-                
-                # Clean up stale visibility data (lightweight operation)
-                if frame_count % 30 == 0:  # Only every 30 frames to reduce overhead
-                    expired_visible = [
-                        name for name, (conf, last_time) in self.currently_visible.items()
-                        if (current_time - last_time).total_seconds() > self.visibility_timeout
-                    ]
-                    for name in expired_visible:
-                        del self.currently_visible[name]
-                
-                # OPTIMIZED UI: Draw info panel (minimal overhead)
-                time_until_save = (next_save_time - current_time).total_seconds()
-                panel_width = 200
-                panel_x = display_frame.shape[1] - panel_width - 10
-                panel_y = 10
-                currently_visible_count = len(self.currently_visible)
-                
-                # Semi-transparent background (pre-computed)
-                overlay = display_frame.copy()
-                cv2.rectangle(overlay, (panel_x, panel_y), 
-                             (display_frame.shape[1] - 10, panel_y + 145), (0, 0, 0), -1)
-                cv2.addWeighted(overlay, 0.7, display_frame, 0.3, 0, display_frame)
-                
-                # Compact info items
-                info_items = [
-                    (self.class_name, (0, 255, 255)),
-                    (f"Present: {len(self.present_students)}", (0, 255, 0)),
-                    (f"Visible: {currently_visible_count}", (255, 100, 255)),
-                    (f"Save: {int(time_until_save)}s", (255, 255, 0)),
-                    (f"FPS: {current_fps}", (255, 255, 255)),
-                ]
-                
-                y_offset = panel_y + 25
-                for text, color in info_items:
-                    cv2.putText(display_frame, text, (panel_x + 10, y_offset),
-                               cv2.FONT_HERSHEY_SIMPLEX, 0.4, color, 1, cv2.LINE_AA)
-                    y_offset += 25
-                
-                # CRITICAL: Show frame immediately with minimal wait
+                # B. Calculate FPS
+                frames += 1
+                if time.time() - fps_start >= 1.0:
+                    fps = frames
+                    frames = 0
+                    fps_start = time.time()
+
+                # C. Draw Boxes (Using your fixed draw_detections)
+                display_frame = self.draw_detections(frame.copy(), self.latest_detections)
+
+                # D. Draw Dashboard (CRASH PROOF VERSION)
                 try:
-                    cv2.imshow("Live Attendance System", display_frame)
+                    h, w = display_frame.shape[:2]
+                    
+                    # 1. Calculate Scale (1920px -> 2.0x scale)
+                    ui_scale = max(1.0, w / 1000.0)
+                    
+                    # 2. Calculate Dimensions (All integers!)
+                    panel_w = int(280 * ui_scale)
+                    panel_h = int(180 * ui_scale)
+                    margin = int(20 * ui_scale)
+                    font_scale = 0.7 * ui_scale
+                    font_thick = max(1, int(2 * ui_scale))
+                    line_space = int(35 * ui_scale)
+                    
+                    # 3. Draw Semi-Transparent Background
+                    overlay = display_frame.copy()
+                    cv2.rectangle(overlay, (margin, margin), 
+                                 (margin + panel_w, margin + panel_h), (0, 0, 0), -1)
+                    cv2.addWeighted(overlay, 0.6, display_frame, 0.4, 0, display_frame)
+                    
+                    # 4. Prepare Text
+                    save_timer = int((next_save - datetime.now()).total_seconds())
+                    lines = [
+                        (f"FPS: {fps}", (255, 255, 255)),
+                        (f"Class: {self.class_name}", (0, 255, 255)),
+                        (f"Present: {len(self.present_students)}", (0, 255, 0)),
+                        (f"Visible: {len(self.latest_detections)}", (255, 100, 255)),
+                        (f"Save in: {save_timer}s", (100, 200, 255))
+                    ]
+                    
+                    # 5. Draw Text
+                    text_x = margin + int(15 * ui_scale)
+                    text_y = margin + int(30 * ui_scale)
+                    
+                    for text, color in lines:
+                        cv2.putText(display_frame, text, (text_x, text_y), 
+                                   cv2.FONT_HERSHEY_SIMPLEX, font_scale, color, font_thick)
+                        text_y += line_space
+
                 except Exception as e:
-                    if frame_count % 30 == 0:
-                        print(f"📊 Present: {len(self.present_students)}, FPS: {current_fps}")
-                
-                # Check if it's time to save
-                if current_time >= next_save_time:
+                    print(f"UI Error (Ignored): {e}")
+                    # If UI fails, we still show the video!
+
+                # E. Show Video
+                cv2.imshow("Live Attendance System", display_frame)
+
+                # F. Auto-Save Logic
+                if datetime.now() >= next_save:
                     self.save_attendance()
-                    next_save_time = current_time + timedelta(seconds=self.save_interval)
-                
-                # Check for keyboard input
-                key = cv2.waitKey(1) & 0xFF
-                if key == ord('q'):
-                    print("\n👋 Exiting...")
+                    next_save = datetime.now() + timedelta(seconds=self.save_interval)
+
+                # G. Quit Key
+                if cv2.waitKey(1) & 0xFF == ord('q'):
                     break
-                elif key == ord('f'):
-                    # Toggle fullscreen
-                    current_prop = cv2.getWindowProperty("Live Attendance System", cv2.WND_PROP_FULLSCREEN)
-                    if current_prop == cv2.WINDOW_FULLSCREEN:
-                        cv2.setWindowProperty("Live Attendance System", cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_NORMAL)
-                    else:
-                        cv2.setWindowProperty("Live Attendance System", cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
-        
-        except KeyboardInterrupt:
-            print("\n👋 Interrupted by user")
-        
+
         finally:
-            # Save final attendance
-            if len(self.present_students) > 0:
-                print("💾 Saving final attendance...")
-                self.save_attendance()
-            
-            # Cleanup
+            self.thread_running = False
             cap.release()
             cv2.destroyAllWindows()
-            if self.db:
-                self.db.close()
-            print("✅ Cleanup complete")
 
 def main():
     """Main entry point"""
